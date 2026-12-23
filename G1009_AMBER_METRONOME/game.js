@@ -9,6 +9,33 @@ let lastTime = 0;
 let elapsedTime = 0;
 let staticCavernCanvas = null;
 
+// Input state
+const keys = {
+    left: false,
+    right: false,
+    jump: false
+};
+
+// Player physics & animation state
+const GRAVITY = 1500;
+const MOVE_SPEED = 260;
+const JUMP_FORCE = -580;
+const CAVERN_LEFT_BOUND = 118;
+const CAVERN_RIGHT_BOUND = WIDTH - 118;
+
+const player = {
+    x: WIDTH * 0.5,
+    y: GROUND_Y,
+    vx: 0,
+    vy: 0,
+    width: 32,
+    height: 48,
+    facing: 1,
+    onGround: true,
+    state: 'idle', // 'idle' | 'walk' | 'jump' | 'fall'
+    animTime: 0
+};
+
 // Glowing amber crystal clusters (x, y, scale, angle, phase)
 const crystals = [
     { x: 95, y: 155, scale: 1.0, angle: 2.4, phase: 0.0 },
@@ -45,7 +72,27 @@ function init() {
     drawNearWallsAndCeiling(sCtx);
     drawGround(sCtx);
 
+    setupInput();
     requestAnimationFrame(gameLoop);
+}
+
+function setupInput() {
+    window.addEventListener('keydown', (e) => {
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+        if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+        if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') {
+            keys.jump = true;
+            e.preventDefault();
+        }
+    });
+
+    window.addEventListener('keyup', (e) => {
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+        if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+        if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') {
+            keys.jump = false;
+        }
+    });
 }
 
 function drawBackdrop(c) {
@@ -393,8 +440,192 @@ function drawDustMotes(c, time) {
     c.restore();
 }
 
+function updatePlayer(deltaTime) {
+    // Horizontal movement
+    let moveDir = 0;
+    if (keys.left) moveDir -= 1;
+    if (keys.right) moveDir += 1;
+
+    player.vx = moveDir * MOVE_SPEED;
+    if (moveDir !== 0) {
+        player.facing = moveDir;
+    }
+
+    // Jump
+    if (keys.jump && player.onGround) {
+        player.vy = JUMP_FORCE;
+        player.onGround = false;
+    }
+
+    // Gravity
+    player.vy += GRAVITY * deltaTime;
+
+    // Integrate position
+    player.x += player.vx * deltaTime;
+    player.y += player.vy * deltaTime;
+
+    // Cavern wall bounds
+    if (player.x < CAVERN_LEFT_BOUND) player.x = CAVERN_LEFT_BOUND;
+    if (player.x > CAVERN_RIGHT_BOUND) player.x = CAVERN_RIGHT_BOUND;
+
+    // Ground collision
+    if (player.y >= GROUND_Y) {
+        player.y = GROUND_Y;
+        player.vy = 0;
+        player.onGround = true;
+    } else {
+        player.onGround = false;
+    }
+
+    // Animation state
+    if (!player.onGround) {
+        player.state = player.vy < 0 ? 'jump' : 'fall';
+    } else if (Math.abs(player.vx) > 5) {
+        player.state = 'walk';
+    } else {
+        player.state = 'idle';
+    }
+
+    player.animTime += deltaTime;
+}
+
+function drawPlayer(c) {
+    c.save();
+    c.translate(player.x, player.y);
+
+    // Subtle ground shadow
+    const heightAboveGround = Math.max(0, GROUND_Y - player.y);
+    const shadowScale = Math.max(0.35, 1 - heightAboveGround / 220);
+    c.fillStyle = `rgba(0, 0, 0, ${0.4 * shadowScale})`;
+    c.beginPath();
+    c.ellipse(0, heightAboveGround + 2, 16 * shadowScale, 4.5 * shadowScale, 0, 0, Math.PI * 2);
+    c.fill();
+
+    // Flip horizontally based on facing direction
+    c.scale(player.facing, 1);
+
+    // Compute per-state animation offsets
+    let bodyBob = 0;
+    let bodyTilt = 0;
+    let leftLegAngle = 0;
+    let rightLegAngle = 0;
+    let leftArmAngle = 0;
+    let rightArmAngle = 0;
+    let scarfFlutter = Math.sin(player.animTime * 4) * 2;
+
+    if (player.state === 'idle') {
+        bodyBob = Math.sin(player.animTime * 3) * 1.5;
+        leftArmAngle = Math.sin(player.animTime * 3) * 0.06;
+        rightArmAngle = -Math.sin(player.animTime * 3) * 0.06;
+    } else if (player.state === 'walk') {
+        const walkCycle = player.animTime * 11;
+        bodyBob = -Math.abs(Math.sin(walkCycle)) * 3.5;
+        bodyTilt = 0.08;
+        leftLegAngle = Math.sin(walkCycle) * 0.55;
+        rightLegAngle = -Math.sin(walkCycle) * 0.55;
+        leftArmAngle = -Math.sin(walkCycle) * 0.45;
+        rightArmAngle = Math.sin(walkCycle) * 0.45;
+        scarfFlutter = Math.sin(walkCycle * 1.2) * 4 - 4;
+    } else if (player.state === 'jump') {
+        bodyTilt = -0.06;
+        leftLegAngle = -0.35;
+        rightLegAngle = 0.45;
+        leftArmAngle = -0.85;
+        rightArmAngle = -0.65;
+        scarfFlutter = 6;
+    } else if (player.state === 'fall') {
+        bodyTilt = 0.05;
+        leftLegAngle = 0.25;
+        rightLegAngle = -0.2;
+        leftArmAngle = -1.2;
+        rightArmAngle = -1.0;
+        scarfFlutter = -7;
+    }
+
+    // Warm amber aura around player
+    const aura = c.createRadialGradient(0, -26 + bodyBob, 4, 0, -26 + bodyBob, 48);
+    aura.addColorStop(0, 'rgba(255, 185, 60, 0.18)');
+    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    c.fillStyle = aura;
+    c.beginPath();
+    c.arc(0, -26 + bodyBob, 48, 0, Math.PI * 2);
+    c.fill();
+
+    c.translate(0, bodyBob);
+    c.rotate(bodyTilt);
+
+    // Back arm
+    drawLimb(c, -2, -30, 5, 14, leftArmAngle, '#8c5327');
+
+    // Back leg
+    drawLimb(c, -3, -15, 6, 15, leftLegAngle, '#3d2414');
+
+    // Fluttering amber scarf
+    c.fillStyle = '#d48806';
+    c.beginPath();
+    c.moveTo(-4, -33);
+    c.quadraticCurveTo(-14, -32 + scarfFlutter * 0.5, -20, -27 + scarfFlutter);
+    c.lineTo(-17, -23 + scarfFlutter);
+    c.quadraticCurveTo(-11, -28 + scarfFlutter * 0.4, -3, -29);
+    c.closePath();
+    c.fill();
+
+    // Torso / explorer coat
+    c.fillStyle = '#6e3f1d';
+    c.beginPath();
+    c.roundRect(-8, -33, 16, 20, 4);
+    c.fill();
+
+    // Belt
+    c.fillStyle = '#2b180c';
+    c.fillRect(-8, -19, 16, 3);
+    c.fillStyle = '#f5b041';
+    c.fillRect(1, -19.5, 4, 4);
+
+    // Front leg
+    drawLimb(c, 3, -15, 6, 15, rightLegAngle, '#52311b');
+
+    // Head
+    c.fillStyle = '#e8c39e';
+    c.beginPath();
+    c.arc(0, -40, 8.5, 0, Math.PI * 2);
+    c.fill();
+
+    // Explorer hood / helmet
+    c.fillStyle = '#4a2b13';
+    c.beginPath();
+    c.arc(-1, -41, 9.5, Math.PI * 0.85, Math.PI * 2.05);
+    c.lineTo(9, -39);
+    c.lineTo(-9, -37);
+    c.closePath();
+    c.fill();
+
+    // Glowing amber visor / headlamp
+    c.fillStyle = '#ffe082';
+    c.beginPath();
+    c.roundRect(4, -43, 6, 4, 1.5);
+    c.fill();
+
+    // Front arm
+    drawLimb(c, 2, -30, 5, 14, rightArmAngle, '#a66533');
+
+    c.restore();
+}
+
+function drawLimb(c, x, y, width, length, angle, color) {
+    c.save();
+    c.translate(x, y);
+    c.rotate(angle);
+    c.fillStyle = color;
+    c.beginPath();
+    c.roundRect(-width / 2, 0, width, length, 2.5);
+    c.fill();
+    c.restore();
+}
+
 function update(deltaTime) {
     elapsedTime += deltaTime;
+    updatePlayer(deltaTime);
 
     for (const mote of dustMotes) {
         mote.y += mote.speedY * deltaTime;
@@ -421,6 +652,8 @@ function render() {
     for (const crystal of crystals) {
         drawAmberCrystalCluster(ctx, crystal, elapsedTime);
     }
+
+    drawPlayer(ctx);
 
     drawDustMotes(ctx, elapsedTime);
 }
