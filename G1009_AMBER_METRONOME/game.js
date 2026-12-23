@@ -28,13 +28,26 @@ const player = {
     y: GROUND_Y,
     vx: 0,
     vy: 0,
-    width: 32,
-    height: 48,
+    width: 24,
+    height: 46,
     facing: 1,
     onGround: true,
     state: 'idle', // 'idle' | 'walk' | 'jump' | 'fall'
     animTime: 0
 };
+
+// Solid platforms (x, y, width, height)
+const platforms = [
+    { x: 170, y: 410, width: 130, height: 18 },
+    { x: 490, y: 380, width: 140, height: 18 },
+    { x: 325, y: 295, width: 150, height: 18 }
+];
+
+// Solid obstacles on the ground / ledges (x, y, width, height, type)
+const obstacles = [
+    { x: 255, y: GROUND_Y - 42, width: 38, height: 42, type: 'pillar' },
+    { x: 540, y: GROUND_Y - 56, width: 44, height: 56, type: 'crystal' }
+];
 
 // Glowing amber crystal clusters (x, y, scale, angle, phase)
 const crystals = [
@@ -440,6 +453,28 @@ function drawDustMotes(c, time) {
     c.restore();
 }
 
+function getPlayerBounds() {
+    return {
+        x: player.x - player.width / 2,
+        y: player.y - player.height,
+        width: player.width,
+        height: player.height
+    };
+}
+
+function rectsOverlap(a, b) {
+    return (
+        a.x < b.x + b.width &&
+        a.x + a.width > b.x &&
+        a.y < b.y + b.height &&
+        a.y + a.height > b.y
+    );
+}
+
+function getSolidObjects() {
+    return [...platforms, ...obstacles];
+}
+
 function updatePlayer(deltaTime) {
     // Horizontal movement
     let moveDir = 0;
@@ -460,21 +495,61 @@ function updatePlayer(deltaTime) {
     // Gravity
     player.vy += GRAVITY * deltaTime;
 
-    // Integrate position
+    const solids = getSolidObjects();
+
+    // --- X-axis movement & collision ---
     player.x += player.vx * deltaTime;
-    player.y += player.vy * deltaTime;
 
     // Cavern wall bounds
-    if (player.x < CAVERN_LEFT_BOUND) player.x = CAVERN_LEFT_BOUND;
-    if (player.x > CAVERN_RIGHT_BOUND) player.x = CAVERN_RIGHT_BOUND;
+    const halfW = player.width / 2;
+    if (player.x - halfW < CAVERN_LEFT_BOUND) {
+        player.x = CAVERN_LEFT_BOUND + halfW;
+        player.vx = 0;
+    }
+    if (player.x + halfW > CAVERN_RIGHT_BOUND) {
+        player.x = CAVERN_RIGHT_BOUND - halfW;
+        player.vx = 0;
+    }
+
+    let pBounds = getPlayerBounds();
+    for (const solid of solids) {
+        if (rectsOverlap(pBounds, solid)) {
+            if (player.vx > 0) {
+                player.x = solid.x - halfW;
+            } else if (player.vx < 0) {
+                player.x = solid.x + solid.width + halfW;
+            }
+            player.vx = 0;
+            pBounds = getPlayerBounds();
+        }
+    }
+
+    // --- Y-axis movement & collision ---
+    player.y += player.vy * deltaTime;
+    player.onGround = false;
 
     // Ground collision
     if (player.y >= GROUND_Y) {
         player.y = GROUND_Y;
         player.vy = 0;
         player.onGround = true;
-    } else {
-        player.onGround = false;
+    }
+
+    pBounds = getPlayerBounds();
+    for (const solid of solids) {
+        if (rectsOverlap(pBounds, solid)) {
+            if (player.vy >= 0) {
+                // Landing on top of platform/obstacle
+                player.y = solid.y;
+                player.vy = 0;
+                player.onGround = true;
+            } else if (player.vy < 0) {
+                // Hitting underside of platform/obstacle
+                player.y = solid.y + solid.height + player.height;
+                player.vy = 0;
+            }
+            pBounds = getPlayerBounds();
+        }
     }
 
     // Animation state
@@ -640,6 +715,61 @@ function update(deltaTime) {
     }
 }
 
+function drawPlatformsAndObstacles(c) {
+    // Draw platforms
+    for (const p of platforms) {
+        const grad = c.createLinearGradient(0, p.y, 0, p.y + p.height);
+        grad.addColorStop(0, '#4a2e18');
+        grad.addColorStop(1, '#241409');
+
+        c.fillStyle = grad;
+        c.beginPath();
+        c.roundRect(p.x, p.y, p.width, p.height, 4);
+        c.fill();
+
+        // Warm amber top rim
+        c.strokeStyle = 'rgba(245, 176, 65, 0.45)';
+        c.lineWidth = 2;
+        c.beginPath();
+        c.moveTo(p.x + 3, p.y + 1);
+        c.lineTo(p.x + p.width - 3, p.y + 1);
+        c.stroke();
+    }
+
+    // Draw obstacles
+    for (const obs of obstacles) {
+        if (obs.type === 'pillar') {
+            const grad = c.createLinearGradient(obs.x, 0, obs.x + obs.width, 0);
+            grad.addColorStop(0, '#3b2312');
+            grad.addColorStop(0.5, '#4f3019');
+            grad.addColorStop(1, '#211208');
+            c.fillStyle = grad;
+            c.beginPath();
+            c.roundRect(obs.x, obs.y, obs.width, obs.height, 3);
+            c.fill();
+
+            c.strokeStyle = 'rgba(212, 136, 6, 0.35)';
+            c.lineWidth = 1.5;
+            c.strokeRect(obs.x + 0.5, obs.y + 0.5, obs.width - 1, obs.height - 1);
+        } else {
+            // Solid amber crystal block
+            const grad = c.createLinearGradient(0, obs.y, 0, obs.y + obs.height);
+            grad.addColorStop(0, '#ffd54f');
+            grad.addColorStop(0.4, '#e68a00');
+            grad.addColorStop(1, '#6e2c00');
+            c.fillStyle = grad;
+            c.beginPath();
+            c.moveTo(obs.x + obs.width * 0.5, obs.y);
+            c.lineTo(obs.x + obs.width, obs.y + obs.height * 0.3);
+            c.lineTo(obs.x + obs.width * 0.9, obs.y + obs.height);
+            c.lineTo(obs.x + obs.width * 0.1, obs.y + obs.height);
+            c.lineTo(obs.x, obs.y + obs.height * 0.3);
+            c.closePath();
+            c.fill();
+        }
+    }
+}
+
 function render() {
     ctx.clearRect(0, 0, WIDTH, HEIGHT);
 
@@ -652,6 +782,8 @@ function render() {
     for (const crystal of crystals) {
         drawAmberCrystalCluster(ctx, crystal, elapsedTime);
     }
+
+    drawPlatformsAndObstacles(ctx);
 
     drawPlayer(ctx);
 
