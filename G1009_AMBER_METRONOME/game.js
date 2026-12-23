@@ -13,7 +13,9 @@ let staticCavernCanvas = null;
 const keys = {
     left: false,
     right: false,
-    jump: false
+    jump: false,
+    slideA: false,
+    slideB: false
 };
 
 // Player physics & animation state
@@ -62,6 +64,7 @@ const metronome = {
     targetNode: 0,
     weightPos: 0, // 0 = Node A, 1 = Node B
     slideSpeed: 3.5,
+    isDragging: false,
     nodes: [
         { label: 'A', offset: 0.28, tempo: 3.2 },
         { label: 'B', offset: 0.82, tempo: 1.8 }
@@ -117,8 +120,10 @@ function setupInput() {
             e.preventDefault();
         }
         if (e.code === 'KeyE') {
-            metronome.targetNode = metronome.targetNode === 0 ? 1 : 0;
+            metronome.targetNode = metronome.targetNode < 0.5 ? 1 : 0;
         }
+        if (e.code === 'KeyQ' || e.code === 'Digit1') keys.slideA = true;
+        if (e.code === 'KeyR' || e.code === 'Digit2') keys.slideB = true;
     });
 
     window.addEventListener('keyup', (e) => {
@@ -127,7 +132,69 @@ function setupInput() {
         if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') {
             keys.jump = false;
         }
+        if (e.code === 'KeyQ' || e.code === 'Digit1') keys.slideA = false;
+        if (e.code === 'KeyR' || e.code === 'Digit2') keys.slideB = false;
     });
+
+    // Mouse controls for sliding the pendulum weight along the track
+    canvas.addEventListener('mousedown', (e) => {
+        const { x, y } = getCanvasCoords(e);
+        const trackPos = getTrackPosFromPoint(x, y);
+        if (trackPos !== null) {
+            metronome.isDragging = true;
+            metronome.targetNode = trackPos;
+            metronome.weightPos = trackPos;
+            canvas.style.cursor = 'grabbing';
+        }
+    });
+
+    window.addEventListener('mousemove', (e) => {
+        const { x, y } = getCanvasCoords(e);
+        if (metronome.isDragging) {
+            const trackPos = getTrackPosFromPoint(x, y, true);
+            metronome.targetNode = trackPos;
+            metronome.weightPos = trackPos;
+        } else {
+            const overTrack = getTrackPosFromPoint(x, y) !== null;
+            canvas.style.cursor = overTrack ? 'grab' : 'default';
+        }
+    });
+
+    window.addEventListener('mouseup', () => {
+        if (metronome.isDragging) {
+            metronome.isDragging = false;
+            canvas.style.cursor = 'default';
+        }
+    });
+}
+
+function getCanvasCoords(e) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+        x: ((e.clientX - rect.left) / rect.width) * WIDTH,
+        y: ((e.clientY - rect.top) / rect.height) * HEIGHT
+    };
+}
+
+function getTrackPosFromPoint(mx, my, ignoreBounds = false) {
+    const dx = mx - metronome.pivotX;
+    const dy = my - metronome.pivotY;
+
+    // Rotate into metronome arm's local space
+    const cos = Math.cos(-metronome.angle);
+    const sin = Math.sin(-metronome.angle);
+    const localX = dx * cos - dy * sin;
+    const localY = dx * sin + dy * cos;
+
+    const minY = metronome.armLength * metronome.nodes[0].offset;
+    const maxY = metronome.armLength * metronome.nodes[1].offset;
+
+    if (!ignoreBounds && (Math.abs(localX) > 26 || localY < minY - 20 || localY > maxY + 20)) {
+        return null;
+    }
+
+    const t = (localY - minY) / (maxY - minY);
+    return Math.max(0, Math.min(1, t));
 }
 
 function drawBackdrop(c) {
@@ -721,6 +788,16 @@ function drawLimb(c, x, y, width, length, angle, color) {
 }
 
 function updateMetronome(deltaTime) {
+    // Keyboard continuous sliding (Q/1 toward A, R/2 toward B)
+    if (!metronome.isDragging) {
+        if (keys.slideA) {
+            metronome.targetNode = Math.max(0, metronome.targetNode - 1.4 * deltaTime);
+        }
+        if (keys.slideB) {
+            metronome.targetNode = Math.min(1, metronome.targetNode + 1.4 * deltaTime);
+        }
+    }
+
     // Smoothly slide weight between Node A (0) and Node B (1)
     const diff = metronome.targetNode - metronome.weightPos;
     if (Math.abs(diff) > 0.001) {
@@ -824,7 +901,8 @@ function drawMetronome(c) {
     c.fillStyle = 'rgba(245, 176, 65, 0.75)';
     c.font = '13px system-ui, sans-serif';
     c.textAlign = 'center';
-    c.fillText(`Metronome Node: ${metronome.targetNode === 0 ? 'A (Fast)' : 'B (Slow)'}  [Press E to slide weight]`, WIDTH * 0.5, 28);
+    const pct = Math.round(metronome.weightPos * 100);
+    c.fillText(`Metronome Weight: ${pct}%  [Drag weight, Q/R slide, E toggle]`, WIDTH * 0.5, 28);
 }
 
 function update(deltaTime) {
