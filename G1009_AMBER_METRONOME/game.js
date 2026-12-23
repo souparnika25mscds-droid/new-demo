@@ -49,6 +49,25 @@ const obstacles = [
     { x: 540, y: GROUND_Y - 56, width: 44, height: 56, type: 'crystal' }
 ];
 
+// Two-node amber metronome
+const metronome = {
+    pivotX: WIDTH * 0.5,
+    pivotY: 135,
+    armLength: 135,
+    angle: 0,
+    maxAngle: 0.52,
+    speed: 2.4,
+    phase: 0,
+    // Weight slides between node 0 (left/top) and node 1 (right/bottom)
+    targetNode: 0,
+    weightPos: 0, // 0 = Node A, 1 = Node B
+    slideSpeed: 3.5,
+    nodes: [
+        { label: 'A', offset: 0.28, tempo: 3.2 },
+        { label: 'B', offset: 0.82, tempo: 1.8 }
+    ]
+};
+
 // Glowing amber crystal clusters (x, y, scale, angle, phase)
 const crystals = [
     { x: 95, y: 155, scale: 1.0, angle: 2.4, phase: 0.0 },
@@ -96,6 +115,9 @@ function setupInput() {
         if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') {
             keys.jump = true;
             e.preventDefault();
+        }
+        if (e.code === 'KeyE') {
+            metronome.targetNode = metronome.targetNode === 0 ? 1 : 0;
         }
     });
 
@@ -698,9 +720,117 @@ function drawLimb(c, x, y, width, length, angle, color) {
     c.restore();
 }
 
+function updateMetronome(deltaTime) {
+    // Smoothly slide weight between Node A (0) and Node B (1)
+    const diff = metronome.targetNode - metronome.weightPos;
+    if (Math.abs(diff) > 0.001) {
+        metronome.weightPos += Math.sign(diff) * Math.min(Math.abs(diff), metronome.slideSpeed * deltaTime);
+    } else {
+        metronome.weightPos = metronome.targetNode;
+    }
+
+    // Interpolate tempo based on weight position
+    const tempoA = metronome.nodes[0].tempo;
+    const tempoB = metronome.nodes[1].tempo;
+    metronome.speed = tempoA + (tempoB - tempoA) * metronome.weightPos;
+
+    metronome.phase += metronome.speed * deltaTime;
+    metronome.angle = Math.sin(metronome.phase) * metronome.maxAngle;
+}
+
+function drawMetronome(c) {
+    const { pivotX, pivotY, armLength, angle, weightPos, nodes } = metronome;
+
+    c.save();
+
+    // Pivot mount
+    c.fillStyle = '#3b2312';
+    c.beginPath();
+    c.arc(pivotX, pivotY, 12, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = '#d48806';
+    c.lineWidth = 2;
+    c.stroke();
+
+    // Rotate around pivot for the pendulum arm
+    c.translate(pivotX, pivotY);
+    c.rotate(angle);
+
+    // Metronome arm
+    c.strokeStyle = '#b87333';
+    c.lineWidth = 5;
+    c.beginPath();
+    c.moveTo(0, 0);
+    c.lineTo(0, armLength);
+    c.stroke();
+
+    // Inner track groove
+    c.strokeStyle = '#3b2312';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(0, armLength * nodes[0].offset);
+    c.lineTo(0, armLength * nodes[1].offset);
+    c.stroke();
+
+    // Draw the two control nodes (A & B)
+    nodes.forEach((node, idx) => {
+        const ny = armLength * node.offset;
+        const isActive = metronome.targetNode === idx;
+
+        c.fillStyle = isActive ? '#ffe082' : '#5e3819';
+        c.beginPath();
+        c.arc(0, ny, 7, 0, Math.PI * 2);
+        c.fill();
+
+        c.strokeStyle = '#f5b041';
+        c.lineWidth = isActive ? 2.5 : 1.5;
+        c.stroke();
+    });
+
+    // Draw movable amber pendulum weight sliding between Node A and Node B
+    const weightOffset = nodes[0].offset + (nodes[1].offset - nodes[0].offset) * weightPos;
+    const wy = armLength * weightOffset;
+
+    // Weight glow
+    const wGlow = c.createRadialGradient(0, wy, 2, 0, wy, 32);
+    wGlow.addColorStop(0, 'rgba(255, 195, 60, 0.5)');
+    wGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    c.fillStyle = wGlow;
+    c.beginPath();
+    c.arc(0, wy, 32, 0, Math.PI * 2);
+    c.fill();
+
+    // Faceted amber weight
+    const wGrad = c.createLinearGradient(-12, wy - 12, 12, wy + 12);
+    wGrad.addColorStop(0, '#ffe082');
+    wGrad.addColorStop(0.5, '#ffb300');
+    wGrad.addColorStop(1, '#9e4700');
+    c.fillStyle = wGrad;
+    c.beginPath();
+    c.moveTo(0, wy - 14);
+    c.lineTo(13, wy);
+    c.lineTo(0, wy + 14);
+    c.lineTo(-13, wy);
+    c.closePath();
+    c.fill();
+
+    c.strokeStyle = '#fff3c4';
+    c.lineWidth = 1.5;
+    c.stroke();
+
+    c.restore();
+
+    // Small HUD hint
+    c.fillStyle = 'rgba(245, 176, 65, 0.75)';
+    c.font = '13px system-ui, sans-serif';
+    c.textAlign = 'center';
+    c.fillText(`Metronome Node: ${metronome.targetNode === 0 ? 'A (Fast)' : 'B (Slow)'}  [Press E to slide weight]`, WIDTH * 0.5, 28);
+}
+
 function update(deltaTime) {
     elapsedTime += deltaTime;
     updatePlayer(deltaTime);
+    updateMetronome(deltaTime);
 
     for (const mote of dustMotes) {
         mote.y += mote.speedY * deltaTime;
@@ -784,6 +914,8 @@ function render() {
     }
 
     drawPlatformsAndObstacles(ctx);
+
+    drawMetronome(ctx);
 
     drawPlayer(ctx);
 
