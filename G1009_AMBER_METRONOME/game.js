@@ -52,22 +52,29 @@ const obstacles = [
 ];
 
 // Two-node amber metronome
+const MIN_BPM = 50;  // Slowest (weight at Node B, weightPos = 1)
+const MAX_BPM = 160; // Fastest (weight at Node A, weightPos = 0)
+
 const metronome = {
     pivotX: WIDTH * 0.5,
     pivotY: 135,
     armLength: 135,
     angle: 0,
     maxAngle: 0.52,
-    speed: 2.4,
+    bpm: MAX_BPM,
+    beatInterval: 60 / MAX_BPM, // seconds per beat
+    speed: (MAX_BPM / 60) * Math.PI,
     phase: 0,
-    // Weight slides between node 0 (left/top) and node 1 (right/bottom)
+    lastBeatIndex: 0,
+    beatPulse: 0,
+    // Weight slides between node 0 (top/fast) and node 1 (bottom/slow)
     targetNode: 0,
     weightPos: 0, // 0 = Node A, 1 = Node B
     slideSpeed: 3.5,
     isDragging: false,
     nodes: [
-        { label: 'A', offset: 0.28, tempo: 3.2 },
-        { label: 'B', offset: 0.82, tempo: 1.8 }
+        { label: 'A', offset: 0.28 },
+        { label: 'B', offset: 0.82 }
     ]
 };
 
@@ -806,13 +813,23 @@ function updateMetronome(deltaTime) {
         metronome.weightPos = metronome.targetNode;
     }
 
-    // Interpolate tempo based on weight position
-    const tempoA = metronome.nodes[0].tempo;
-    const tempoB = metronome.nodes[1].tempo;
-    metronome.speed = tempoA + (tempoB - tempoA) * metronome.weightPos;
+    // Calculate BPM & timing interval from weight position (0 = fast, 1 = slow)
+    metronome.bpm = Math.round(MAX_BPM - (MAX_BPM - MIN_BPM) * metronome.weightPos);
+    metronome.beatInterval = 60 / metronome.bpm;
+    // One beat per half-swing (PI radians of phase)
+    metronome.speed = Math.PI / metronome.beatInterval;
 
     metronome.phase += metronome.speed * deltaTime;
     metronome.angle = Math.sin(metronome.phase) * metronome.maxAngle;
+
+    // Detect beat at each swing extreme (every PI radians)
+    const currentBeatIndex = Math.floor((metronome.phase + Math.PI * 0.5) / Math.PI);
+    if (currentBeatIndex !== metronome.lastBeatIndex) {
+        metronome.lastBeatIndex = currentBeatIndex;
+        metronome.beatPulse = 1.0;
+    }
+
+    metronome.beatPulse = Math.max(0, metronome.beatPulse - deltaTime * 4.5);
 }
 
 function drawMetronome(c) {
@@ -868,14 +885,24 @@ function drawMetronome(c) {
     const weightOffset = nodes[0].offset + (nodes[1].offset - nodes[0].offset) * weightPos;
     const wy = armLength * weightOffset;
 
-    // Weight glow
-    const wGlow = c.createRadialGradient(0, wy, 2, 0, wy, 32);
-    wGlow.addColorStop(0, 'rgba(255, 195, 60, 0.5)');
+    // Weight glow (expands on beat)
+    const pulseBoost = metronome.beatPulse * 18;
+    const wGlow = c.createRadialGradient(0, wy, 2, 0, wy, 32 + pulseBoost);
+    wGlow.addColorStop(0, `rgba(255, 210, 90, ${0.5 + metronome.beatPulse * 0.35})`);
     wGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
     c.fillStyle = wGlow;
     c.beginPath();
-    c.arc(0, wy, 32, 0, Math.PI * 2);
+    c.arc(0, wy, 32 + pulseBoost, 0, Math.PI * 2);
     c.fill();
+
+    // Beat pulse ring
+    if (metronome.beatPulse > 0.05) {
+        c.strokeStyle = `rgba(255, 224, 130, ${metronome.beatPulse * 0.7})`;
+        c.lineWidth = 2;
+        c.beginPath();
+        c.arc(0, wy, 14 + (1 - metronome.beatPulse) * 26, 0, Math.PI * 2);
+        c.stroke();
+    }
 
     // Faceted amber weight
     const wGrad = c.createLinearGradient(-12, wy - 12, 12, wy + 12);
@@ -897,12 +924,16 @@ function drawMetronome(c) {
 
     c.restore();
 
-    // Small HUD hint
-    c.fillStyle = 'rgba(245, 176, 65, 0.75)';
+    // Small HUD hint with live BPM & timing interval
+    c.fillStyle = 'rgba(245, 176, 65, 0.85)';
     c.font = '13px system-ui, sans-serif';
     c.textAlign = 'center';
-    const pct = Math.round(metronome.weightPos * 100);
-    c.fillText(`Metronome Weight: ${pct}%  [Drag weight, Q/R slide, E toggle]`, WIDTH * 0.5, 28);
+    const intervalMs = Math.round(metronome.beatInterval * 1000);
+    c.fillText(
+        `Tempo: ${metronome.bpm} BPM (${intervalMs} ms)  |  [Drag weight, Q/R slide, E toggle]`,
+        WIDTH * 0.5,
+        28
+    );
 }
 
 function update(deltaTime) {
